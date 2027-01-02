@@ -4,7 +4,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const METHOD: &str = "physical-v2: whitespace first, code beats comments; .gitignore; generated included; no symlinks or submodules; data/config (JSON, YAML, TOML, XML, INI, CSV) in data_total, programming languages in code_total, total is their sum";
+pub const METHOD: &str = "physical-v3: whitespace first, code beats comments; .gitignore; .gitattributes ignored, generated and vendored included, every line of every language counts; ambiguous extensions and languages outside the built-in table detected by whichlang-rs with GitHub Linguist data; no symlinks or submodules; data/config (JSON, YAML, TOML, XML, INI, CSV) in data_total, programming languages in code_total, total is their sum";
 
 fn quoted(out: &mut String, s: &str) {
     out.push('"');
