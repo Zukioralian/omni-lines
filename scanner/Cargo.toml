@@ -8,3 +8,4 @@ description = "Count physical lines of source code in a directory or a shallow G
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 flate2 = "1"
+whichlang-rs = { git = "https://github.com/Zukioralian/whichlang-rs" }
