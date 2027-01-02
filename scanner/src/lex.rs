@@ -188,7 +188,21 @@ fn by_extension(ext: &str) -> Option<Language> {
 pub fn is_data_language(language: &str) -> bool {
     matches!(
         language,
-        "JSON" | "JSON with Comments" | "YAML" | "TOML" | "XML" | "INI" | "CSV"
+        "JSON"
+            | "JSON with Comments"
+            | "YAML"
+            | "TOML"
+            | "XML"
+            | "INI"
+            | "CSV"
+            | "XML Property List"
+            | "OpenStep Property List"
+            | "Hosts File"
+            | "Ignore List"
+            | "Git Attributes"
+            | "Git Config"
+            | "EditorConfig"
+            | "Properties"
     )
 }
 
@@ -227,25 +241,209 @@ fn extensionless(name: &str) -> bool {
     !name.trim_start_matches('.').contains('.')
 }
 
+/// Languages whichlang-rs knows that this scanner does not count:
+/// prose stays out, as it did before, and lockfiles stay out even
+/// though generated files in general are included.
+fn countable(lang: &whichlang_rs::Language, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !lower.ends_with(".md")
+        && !lower.ends_with(".markdown")
+        && !lower.ends_with(".rst")
+        && !lower.ends_with(".txt")
+        && lang.kind != "prose"
+        && !matches!(lang.name, "Text" | "Markdown" | "reStructuredText")
+        && !matches!(
+            name,
+            ".gitignore"
+                | ".gitattributes"
+                | ".gitmodules"
+                | "Cargo.lock"
+                | "yarn.lock"
+                | "pnpm-lock.yaml"
+                | "poetry.lock"
+                | "Gemfile.lock"
+                | "composer.lock"
+                | "go.sum"
+                | "flake.lock"
+        )
+}
+
+fn detect(path: &str, data: Option<&[u8]>) -> Option<&'static whichlang_rs::Language> {
+    let name = path.rsplit('/').next().unwrap();
+    let lang = whichlang_rs::detect(std::path::Path::new(path), data)?;
+    countable(lang, name).then_some(lang)
+}
+
+/// Ambiguous extension with actual heuristic evidence. Without
+/// evidence the table above keeps its default, Perl for .pl and
+/// Objective-C for .m, instead of a guess from rule order.
+fn detect_strict(path: &str, data: &[u8]) -> Option<&'static whichlang_rs::Language> {
+    let name = path.rsplit('/').next().unwrap();
+    let lang = whichlang_rs::detect_strict(std::path::Path::new(path), Some(data))?;
+    countable(lang, name).then_some(lang)
+}
+
+/// Keep the names this scanner has always reported, so language
+/// history does not split when detection gets more precise.
+fn normalize(name: &'static str) -> &'static str {
+    match name {
+        "ARM Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => "Assembly",
+        "Batchfile" => "Batch",
+        "Awk" => "AWK",
+        "JSON5" | "JSONC" => "JSON with Comments",
+        "Vim script" | "Vim9 Script" => "Vim Script",
+        other => other,
+    }
+}
+
+/// Lexer syntax for a detected language, when this scanner has one.
+/// Languages without an entry are counted by whichlang-rs itself.
+fn syntax_for(language: &str) -> Option<Syntax> {
+    Some(match language {
+        "Blood" | "Wind" => C,
+        "C" | "Objective-C" => C,
+        "C++" | "Objective-C++" | "CUDA" => Cpp,
+        "Rust" => Rust,
+        "Go" => Go,
+        "JavaScript" | "TypeScript" | "TSX" => Js,
+        "Java" | "C#" | "Groovy" => Java,
+        "Kotlin" | "Scala" | "Swift" | "Dart" => Kotlin,
+        "PHP" => Php,
+        "CSS" | "SCSS" | "Sass" | "Less" => Css,
+        "HTML" | "XML" | "Vue" | "Svelte" => Html,
+        "SQL" | "PLpgSQL" | "TSQL" => Sql,
+        "Shell" | "Bash" | "Zsh" => Shell,
+        "Python" | "Elixir" | "Crystal" => Python,
+        "Ruby" => Ruby,
+        "Perl" | "Raku" => Perl,
+        "Lua" => Lua,
+        "Haskell" | "Elm" | "PureScript" => Haskell,
+        "OCaml" | "Standard ML" => Ocaml,
+        "F#" => FSharp,
+        "Fortran" | "Fortran Free Form" => Fortran,
+        "Julia" => Julia,
+        "Assembly" => Asm,
+        "GLSL" | "HLSL" => C,
+        "CMake" => Cmake,
+        "Makefile" | "Dockerfile" | "YAML" | "Nix" => Hash,
+        "TOML" => Toml,
+        "INI" | "EditorConfig" | "Git Config" | "Properties" => Ini,
+        "JSON" | "CSV" | "TSV" => Plain,
+        "JSON with Comments" => C,
+        "Vim Script" => Vim,
+        "Emacs Lisp" | "Clojure" => Elisp,
+        "Common Lisp" | "Scheme" | "Racket" => Lisp,
+        "Erlang" | "MATLAB" => Percent,
+        "PowerShell" => PowerShell,
+        "Batch" => Batch,
+        "Meson" | "Starlark" | "Bazel" => Python,
+        "Nim" => Nim,
+        "Zig" => Slash,
+        _ => return None,
+    })
+}
+
 pub(crate) fn candidate(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap();
-    extensionless(name) || by_name(name).is_some()
+    extensionless(name) || by_name(name).is_some() || detect(path, None).is_some()
+}
+
+/// Extensions several languages claim. The table above picks one
+/// by extension alone, whichlang-rs reads the content with the
+/// GitHub Linguist heuristics: a C++ header stops counting as C, a
+/// MATLAB file stops counting as Objective-C.
+fn ambiguous(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext,
+        "h" | "hh"
+            | "m"
+            | "pl"
+            | "pm"
+            | "t"
+            | "ts"
+            | "tsx"
+            | "rs"
+            | "s"
+            | "asm"
+            | "inc"
+            | "cs"
+            | "fs"
+            | "ml"
+            | "html"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "php"
+            | "sql"
+            | "ex"
+            | "f"
+            | "for"
+            | "pro"
+            | "r"
+            | "vim"
+    )
+}
+
+fn count_detected(
+    lang: &'static whichlang_rs::Language,
+    data: &[u8],
+) -> Option<(&'static str, Counts)> {
+    let language = normalize(lang.name);
+    match syntax_for(language) {
+        Some(syntax) => Some((language, count_syntax(syntax, data, true))),
+        None => {
+            let c = whichlang_rs::count_lines(lang.name, data);
+            Some((
+                language,
+                Counts {
+                    code: c.code,
+                    comments: c.comment,
+                    blank: c.blank,
+                    files: 1,
+                },
+            ))
+        }
+    }
 }
 
 pub(crate) fn count(path: &str, data: &[u8]) -> Option<(&'static str, Counts)> {
     let name = path.rsplit('/').next().unwrap();
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
-    let (language, syntax) = by_name(name).or_else(|| {
-        if extensionless(name) {
-            shebang(data)
-        } else {
-            None
-        }
-    })?;
     if data.contains(&0) {
         return None;
     }
+    // Detection never consults .gitattributes: every line of every
+    // language counts, not only what the author left detectable.
+    // That is the whichlang-rs all-lines mode, applied per file
+    // because this scanner also reads Git packs without a checkout.
+    if ambiguous(name)
+        && let Some(lang) = detect_strict(path, data)
+    {
+        return count_detected(lang, data);
+    }
+    if let Some((language, syntax)) = by_name(name) {
+        return Some((language, count_syntax(syntax, data, false)));
+    }
+    if extensionless(name)
+        && let Some((language, syntax)) = shebang(data)
+    {
+        return Some((language, count_syntax(syntax, data, false)));
+    }
+    // Languages the table does not know, Blood and Wind included,
+    // plus modelines and shebangs beyond the table above. An
+    // unknown extension with a shebang stays uncounted, as before:
+    // the name alone must claim a language, or have no extension.
+    if !extensionless(name) && detect(path, None).is_none() {
+        return None;
+    }
+    let lang = detect(path, Some(data))?;
+    count_detected(lang, data)
+}
 
+fn count_syntax(syntax: Syntax, data: &[u8], shebang_is_comment: bool) -> Counts {
     let mut counts = Counts {
         files: 1,
         ..Counts::default()
@@ -266,7 +464,10 @@ pub(crate) fn count(path: &str, data: &[u8]) -> Option<(&'static str, Counts)> {
             ) {
                 state = State::Code;
             }
-        } else if index == 0 && line.starts_with(b"#!") && shebang(line).is_some() {
+        } else if index == 0
+            && line.starts_with(b"#!/")
+            && (shebang_is_comment || shebang(line).is_some())
+        {
             counts.comments += 1;
         } else if is_code(syntax, line, body, &mut state) {
             counts.code += 1;
@@ -274,7 +475,7 @@ pub(crate) fn count(path: &str, data: &[u8]) -> Option<(&'static str, Counts)> {
             counts.comments += 1;
         }
     }
-    Some((language, counts))
+    counts
 }
 
 #[derive(Clone, Copy)]
@@ -719,6 +920,37 @@ mod tests {
         }
         assert_eq!(count("LICENSE", b"License"), None);
         assert_eq!(count("run", b"#!/usr/bin/env unknown python"), None);
+    }
+
+    #[test]
+    fn whichlang_detection() {
+        // Overlay languages upstream Linguist does not know.
+        for (name, lang) in [("main.blood", "Blood"), ("app.wnd", "Wind")] {
+            assert!(candidate(name));
+            assert_eq!(count(name, b"// hi\ncode\n").unwrap().0, lang);
+            check(name, "// hi\ncode\n", 1, 1, 0);
+        }
+        // Ambiguous extensions resolve by content.
+        assert_eq!(count("a.h", b"#include <vector>\n").unwrap().0, "C++");
+        assert_eq!(count("a.h", b"int f(void);\n").unwrap().0, "C");
+        assert_eq!(count("a.m", b"% note\nx = 1;\n").unwrap().0, "MATLAB");
+        assert_eq!(
+            count("a.m", b"#import <Foundation/Foundation.h>\n")
+                .unwrap()
+                .0,
+            "Objective-C"
+        );
+        assert_eq!(count("a.pl", b"foo :- bar.\n").unwrap().0, "Prolog");
+        assert_eq!(count("a.pl", b"use strict;\n").unwrap().0, "Perl");
+        // No heuristic evidence keeps the table default.
+        assert_eq!(count("a.pl", b"print 1\n").unwrap().0, "Perl");
+        // Languages outside the table.
+        assert!(candidate("token.sol"));
+        assert_eq!(
+            count("token.sol", b"// hi\ncontract C {}\n").unwrap().0,
+            "Solidity"
+        );
+        check("token.sol", "// hi\ncontract C {}\n", 1, 1, 0);
     }
 
     #[test]
