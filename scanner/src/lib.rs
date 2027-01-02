@@ -148,4 +148,25 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn gitattributes_do_not_hide_files() -> io::Result<()> {
+        // All lines of all languages count, not only what the
+        // repository author left detectable.
+        let root = std::env::temp_dir().join(format!("howmanylines-attrs-{}", std::process::id()));
+        fs::create_dir_all(root.join("vendor"))?;
+        fs::write(root.join("main.rs"), "fn main() {}\n")?;
+        fs::write(root.join("vendor/lib.rs"), "pub fn x() {}\n")?;
+        fs::write(root.join("notes.rs"), "fn y() {}\n")?;
+        fs::write(
+            root.join(".gitattributes"),
+            "vendor/ linguist-vendored\nnotes.rs linguist-language=Python\nmain.rs linguist-detectable=false\n",
+        )?;
+        let stats = scan_directory(&root);
+        fs::remove_dir_all(&root)?;
+        let stats = stats?;
+        assert_eq!(stats.languages.get("Rust").map(|c| c.files), Some(3));
+        assert!(!stats.languages.contains_key("Python"));
+        Ok(())
+    }
 }
